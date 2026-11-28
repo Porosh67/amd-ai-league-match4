@@ -9,7 +9,7 @@ import os
 import re
 import threading
 
-MODEL_DIR = os.environ.get("MODEL_DIR", "/app/model")
+MODEL_DIR = os.environ.get("MODEL_DIR", "/models")
 BACKEND = os.environ.get("AGENT_LLM_BACKEND", "hf")  # hf | stub | off
 
 SYSTEM = (

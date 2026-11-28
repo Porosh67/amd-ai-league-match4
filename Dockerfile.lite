@@ -1,4 +1,4 @@
-# Lightweight image: rule-based agent only (no model, no GPU, no downloads). Builds on any laptop in ~1 minute.
+# CPU-only development image. NOT for AMD AI League submission: it has no ROCm base, GPU, or model.
 # If the League requires the ROCm PyTorch base image, use `Dockerfile` instead (build with --build-arg BASE=...).
 FROM python:3.12-slim
 WORKDIR /app

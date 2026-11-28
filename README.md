@@ -23,3 +23,7 @@ answer. A 24s hard deadline (AGENT_DEADLINE) always returns the best answer foun
 ## Test / Docker
     python3 test_local.py
     docker build -t amd-ai-league:m4 .
+
+## AMD AI League submission image
+
+Use `Dockerfile` for the ROCm-based competition image. `Dockerfile.lite` is CPU-only development/testing and is not suitable as the competition submission image. See `DEPLOY.md` for local Docker build and direct GHCR push commands (no GitHub Actions).

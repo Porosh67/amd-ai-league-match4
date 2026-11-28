@@ -1,31 +1,51 @@
-# Build + test + push (do this on an AMD GPU machine, e.g. AMD Developer Cloud with the $100 League credits)
+# AMD AI League Match 4 — local Docker build and GHCR push
 
-1. Create a GPU instance (MI300X / ROCm image, Docker preinstalled). Upload and unzip this project: `unzip amd-match4-agent.zip && cd amd-match4-agent`
-2. Find the mandated base image in the Match 3 starter kit ("container rules") and build with it:
-       docker build --build-arg BASE=<mandated-rocm-pytorch-image> -t YOURUSER/amd-ai-league:m4-v1 .
-   (internet is needed only here: it downloads Qwen3-4B-Instruct weights into the image)
-3. Test on the GPU:
-       mkdir -p out
-       docker run --rm --device=/dev/kfd --device=/dev/dri --group-add video --ipc=host \
-         --security-opt seccomp=unconfined -v $PWD/out:/app/output \
-         YOURUSER/amd-ai-league:m4-v1 --id t1 --query "What is the latest version?" --url https://example.com
-       cat out/t1_output.json
-   Check stderr for "llm answer ..." (model working) or "llm not ready: ..." (fell back to rules).
-4. Push:  docker login && docker push YOURUSER/amd-ai-league:m4-v1
-5. DESTROY the cloud instance afterwards so credits are not spent.
+Do NOT use Dockerfile.lite for the competition image. It is CPU-only and does not use the mandated ROCm base.
 
-Tip: no model/GPU? The image still works - it silently uses the rule-based path.
+## 1. Run the source tests (from this folder)
 
-## No GPU / no cloud? Use the lite image (laptop only)
-    python3 test_local.py && python3 test_llm.py          # must print ALL PASSED
-    docker build -f Dockerfile.lite -t YOURUSER/amd-ai-league:m4-v1 .
-    docker run --rm YOURUSER/amd-ai-league:m4-v1 --query "What is the title?" --url https://example.com
-    docker login && docker push YOURUSER/amd-ai-league:m4-v1
+```powershell
+python test_local.py
+python test_llm.py
+```
 
-## Build on GitHub (no Docker/Python needed on your laptop) -> GitHub Packages (ghcr.io)
-1. Create a PUBLIC repo Porosh67/amd-ai-league-match4 and push this project (keep the .github folder).
-2. Repo -> Actions -> "build-and-push" -> Run workflow (runs tests, builds Dockerfile.lite, pushes).
-3. Make the package PUBLIC: github.com/Porosh67 -> Packages -> amd-ai-league -> Package settings -> Danger zone ->
-   Change visibility -> Public. (New packages start PRIVATE; the grader cannot pull a private one.)
-4. Image to submit on lablab:  ghcr.io/porosh67/amd-ai-league:m4-v1   (always lowercase)
-5. Check: open https://github.com/users/Porosh67/packages/container/package/amd-ai-league while logged out.
+Both should print `ALL PASSED`.
+
+## 2. Build the competition image locally (no GitHub Actions)
+
+The default `Dockerfile` is pinned to the mandated base. From this folder run:
+
+```powershell
+docker build --pull -f Dockerfile -t ghcr.io/porosh67/amd-ai-league:m4-v1 .
+```
+
+This downloads Qwen3-4B-Instruct-2507 and bakes it into `/models`. The build needs internet access and substantial free disk space.
+
+Check the uncompressed image size; the challenge infrastructure document states a 60 GiB limit:
+
+```powershell
+$bytes = [int64](docker image inspect ghcr.io/porosh67/amd-ai-league:m4-v1 --format '{{.Size}}')
+"Image size: {0:N2} GiB" -f ($bytes / 1GB)
+```
+
+## 3. Login to GitHub Container Registry
+
+Create a GitHub Personal Access Token (classic) with `write:packages` (and `read:packages`) permission. Then run:
+
+```powershell
+docker login ghcr.io -u Porosh67
+```
+
+When Docker asks for a password, paste the token, not your GitHub password.
+
+## 4. Push the image directly from your PC
+
+```powershell
+docker push ghcr.io/porosh67/amd-ai-league:m4-v1
+```
+
+Then open GitHub → Profile → Packages → `amd-ai-league` → Package settings, and make the package Public so the evaluator can pull it without credentials.
+
+## Important validation note
+
+A successful build and push do not prove AMD runtime correctness. Test the final image on the provided AMD ROCm GPU environment before submission. The current source starts model loading inside each `app.py` process; it has not yet been converted to a persistent model-server/socket architecture, nor verified on an AMD GPU. Do not treat this package as a fully validated competition submission until that runtime behavior is addressed and tested.
