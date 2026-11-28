@@ -1,51 +1,37 @@
-# AMD AI League Match 4 — local Docker build and GHCR push
+# AMD AI League Match 4 — GitHub Actions → Docker Hub
 
-Do NOT use Dockerfile.lite for the competition image. It is CPU-only and does not use the mandated ROCm base.
+The workflow in `.github/workflows/dockerhub.yml` builds and publishes the full AMD ROCm image to Docker Hub whenever `main` is updated (or when manually dispatched).
 
-## 1. Run the source tests (from this folder)
+## Why this workflow uses `crane`
 
-```powershell
-python test_local.py
-python test_llm.py
-```
+The official ROCm/PyTorch base image is very large. A standard GitHub-hosted Ubuntu runner has a 14 GB SSD, so pulling the whole base image into the runner for an ordinary `docker build` is not reliable. The workflow instead uses `crane append`: it references the official remote base image, adds the application/dependency layer and the Qwen model layer, then pushes the resulting Docker-compatible image. It does not intentionally flatten or squash the official base layers.
 
-Both should print `ALL PASSED`.
+The base is pinned to:
 
-## 2. Build the competition image locally (no GitHub Actions)
+`rocm/pytorch@sha256:3174cb7061d94c427da96c0edef4adea28046fa3f3b2ff3948dc4e995665ff8c`
 
-The default `Dockerfile` is pinned to the mandated base. From this folder run:
+The model is pinned to the Hugging Face revision configured in the workflow, so reruns use the same Qwen3-4B-Instruct-2507 model snapshot.
 
-```powershell
-docker build --pull -f Dockerfile -t ghcr.io/porosh67/amd-ai-league:m4-v1 .
-```
+## One-time setup
 
-This downloads Qwen3-4B-Instruct-2507 and bakes it into `/models`. The build needs internet access and substantial free disk space.
+1. In Docker Hub, create a repository named `amd-ai-league` under your Docker Hub account. Set it to **Public**.
+2. In Docker Hub, create a Personal Access Token with **Read & Write** permissions.
+3. In GitHub repository `Settings → Secrets and variables → Actions`, add:
+   - **Variable** `DOCKERHUB_USERNAME` = your Docker Hub username (lowercase).
+   - **Secret** `DOCKERHUB_TOKEN` = the Docker Hub Personal Access Token.
+4. Do not add a GitHub Actions runner, self-hosted runner, GHCR token, or local Docker credentials. The workflow uses `ubuntu-latest`, logs in to Docker Hub, and publishes the image itself.
 
-Check the uncompressed image size; the challenge infrastructure document states a 60 GiB limit:
+## Published image tags
 
-```powershell
-$bytes = [int64](docker image inspect ghcr.io/porosh67/amd-ai-league:m4-v1 --format '{{.Size}}')
-"Image size: {0:N2} GiB" -f ($bytes / 1GB)
-```
+- `docker.io/<your-dockerhub-username>/amd-ai-league:m4-v1`
+- `docker.io/<your-dockerhub-username>/amd-ai-league:latest`
 
-## 3. Login to GitHub Container Registry
+## Trigger
 
-Create a GitHub Personal Access Token (classic) with `write:packages` (and `read:packages`) permission. Then run:
-
-```powershell
-docker login ghcr.io -u Porosh67
-```
-
-When Docker asks for a password, paste the token, not your GitHub password.
-
-## 4. Push the image directly from your PC
-
-```powershell
-docker push ghcr.io/porosh67/amd-ai-league:m4-v1
-```
-
-Then open GitHub → Profile → Packages → `amd-ai-league` → Package settings, and make the package Public so the evaluator can pull it without credentials.
+Push a commit to `main`, or open the repository's **Actions** tab and manually run **Build and publish AMD AI League Match 4 to Docker Hub**.
 
 ## Important validation note
 
-A successful build and push do not prove AMD runtime correctness. Test the final image on the provided AMD ROCm GPU environment before submission. The current source starts model loading inside each `app.py` process; it has not yet been converted to a persistent model-server/socket architecture, nor verified on an AMD GPU. Do not treat this package as a fully validated competition submission until that runtime behavior is addressed and tested.
+The workflow checks the Python agent tests, resolves additional Hugging Face runtime packages without installing a second non-ROCm `torch`, downloads the pinned Qwen model into `/models`, assembles the image layers, and verifies the final image's entrypoint/environment before tagging it. A successful registry build does not itself prove that inference works on the competition's AMD GPU; final GPU/ROCm runtime validation is still required.
+
+`Dockerfile` is retained as a conventional local full-image build reference. `Dockerfile.lite` is CPU-only and must not be used for the AMD ROCm submission image.

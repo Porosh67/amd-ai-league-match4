@@ -1,5 +1,4 @@
-# CPU-only development image. NOT for AMD AI League submission: it has no ROCm base, GPU, or model.
-# If the League requires the ROCm PyTorch base image, use `Dockerfile` instead (build with --build-arg BASE=...).
+# CPU-only development/test image. NOT the AMD ROCm competition image.
 FROM python:3.12-slim
 WORKDIR /app
 COPY app.py llm.py /app/
