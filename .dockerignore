@@ -1,0 +1,13 @@
+.git
+.github
+__pycache__
+*.pyc
+.env
+out
+output
+model
+*.zip
+*.ipynb
+*.md
+test_*.py
+notebook_gpu_test.py
