@@ -820,4 +820,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        # Hard exit: a background model-loading thread (HIP/CUDA init) must never crash or hang interpreter shutdown.
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
+        os._exit(0)
