@@ -2,8 +2,11 @@ __pycache__/
 *.pyc
 .env
 .venv/
+venv/
+*.zip
 out/
 output/
 model/
-*.zip
+models/
 .DS_Store
+Thumbs.db

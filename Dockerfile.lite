@@ -1,6 +1,0 @@
-# CPU-only development/test image. NOT the AMD ROCm competition image.
-FROM python:3.12-slim
-WORKDIR /app
-COPY app.py llm.py /app/
-ENV PYTHONUNBUFFERED=1 AGENT_DEADLINE=24 AGENT_LLM_BACKEND=off
-ENTRYPOINT ["python3", "/app/app.py"]
