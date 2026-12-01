@@ -68,9 +68,23 @@ try:
                             env={**os.environ, "AGENT_LLM_SOCK": sock_path, "AGENT_LLM_BACKEND": "hf"}, capture_output=True, text=True, timeout=15)
         assert r2.returncode == 0
         out_j = json.load(open(os.path.join(outdir, "mc4_1_output.json")))
-        assert "$499" in out_j["answer"] and out_j["citations"]
+        assert "$499" in out_j["answer"] and out_j["source_urls"] and "citations" not in out_j
+
+        r3 = subprocess.run([sys.executable, os.path.join(AGENT_DIR, "app.py"), "--find-id", "find_03",
+                             "--description", "What is the SLA for Starter?", "--url", SITE, "--output", outdir],
+                            env={**os.environ, "AGENT_LLM_SOCK": sock_path, "AGENT_LLM_BACKEND": "off"}, capture_output=True, text=True, timeout=15)
+        assert r3.returncode == 0
+        out_f3 = json.load(open(os.path.join(outdir, "find_03_output.json")))
+        assert out_f3["answer"] == "99.5%" and len(out_f3["source_urls"]) >= 1 and "citations" not in out_f3
+
+        r4 = subprocess.run([sys.executable, os.path.join(AGENT_DIR, "app.py"), "--find-id", "find_09",
+                             "--description", "What is the book toll booth fax number?", "--url", os.path.join(SITE, "book.html"), "--output", outdir],
+                            env={**os.environ, "AGENT_LLM_SOCK": sock_path, "AGENT_LLM_BACKEND": "off"}, capture_output=True, text=True, timeout=15)
+        assert r4.returncode == 0
+        out_f9 = json.load(open(os.path.join(outdir, "find_09_output.json")))
+        assert out_f9 == {"answer": "", "source_urls": []}
     finally:
         srv.terminate(); srv.wait(timeout=5)
-    print("ALL OFFLINE TESTS PASSED (23/23)!")
+    print("ALL OFFLINE TESTS PASSED (25/25)!")
 finally:
     shutil.rmtree(TMP, ignore_errors=True)

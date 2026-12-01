@@ -374,7 +374,13 @@ def best_sentence(text, qset):
         ov = len(qset & set(toks(s)))
         if ov > bs: best, bs = s, ov
     res = norm_ws(best)[:320]
-    return res[len("Page title: "):] if res.startswith("Page title: ") and ("title" in qset or "titl" in qset) else res
+    if res.startswith("Page title: ") and ("title" in qset or "titl" in qset):
+        return res[len("Page title: "):]
+    if ": " in res:
+        lp, rp = res.split(": ", 1)
+        if rp and not lp.lower().startswith(("http", "https")) and len(lp) <= 60 and (qset & set(toks(lp))):
+            return rp.strip()
+    return res
 
 def _rare_q_tokens(passages, qt):
     non_num = [t for t in dict.fromkeys(qt) if t and not t[0].isdigit() and t not in GENERIC_Q]
@@ -532,6 +538,17 @@ def _canon(u):
     u = urldefrag(u)[0]
     return (u.split("?")[0] if u.startswith("file://") else u).rstrip("/")
 
+def _matching_urls(passages, ans, primary_url):
+    al = ans.lower()
+    af = al.replace(",", "")
+    best_sc = max((p.score for p in passages), default=0.0)
+    cutoff = best_sc * 0.75 if best_sc > 0 else 0.0
+    hits = [
+        p.url for p in sorted(passages, key=lambda p: p.score, reverse=True)
+        if p.score > 0 and p.score >= cutoff and (al in p.text.lower() or af in p.text.lower().replace(",", ""))
+    ]
+    return list(dict.fromkeys(([primary_url] if primary_url else []) + hits))[:3]
+
 def crawl(question, start_urls):
     STATE["question"] = question
     root_dir, scan_dir, start_ver = None, False, None
@@ -573,9 +590,13 @@ def crawl(question, start_urls):
         passages.extend(build_passages(page, is_start=(depth == 0)))
         res = extract_answer(passages, question)
         if res:
-            srcs = [res["source"]] + [p.url for p in sorted(passages, key=lambda p: p.score, reverse=True)[:6]]
-            STATE.update(answer=res["answer"], source=res["source"], sources=list(dict.fromkeys(srcs))[:3],
-                         confidence=round(res["confidence"], 3), evidence=res.get("evidence", ""))
+            STATE.update(
+                answer=res["answer"],
+                source=res["source"],
+                sources=_matching_urls(passages, res["answer"], res["source"]),
+                confidence=round(res["confidence"], 3),
+                evidence=res.get("evidence", ""),
+            )
             log(f"[{time.time()-T0:5.1f}s] page {pages} {final} -> {res['answer']!r} conf={res['confidence']:.2f}")
         if depth < 3:
             for href, ta in page.links:
@@ -647,7 +668,7 @@ def refine_with_llm(question, passages):
     if res:
         ans, url, _ = res
         log(f"llm answer {ans!r} (rules said {STATE.get('answer')!r})")
-        STATE.update(answer=ans, source=url, confidence=0.9, sources=list(dict.fromkeys([url] + STATE.get("sources", [])))[:3])
+        STATE.update(answer=ans, source=url, confidence=0.9, sources=_matching_urls(passages, ans, url))
     else:
         log("llm gave no grounded answer; keeping rule-based answer")
         if STATE.get("confidence", 0.0) < 0.35:
@@ -659,9 +680,9 @@ def run(question, start_urls):
     except TimeoutError: raise
     except Exception as e: log("llm step failed:", repr(e)[:150])
 
-Q_KEYS = ("question", "query", "prompt", "request", "task", "text", "q", "instruction")
+Q_KEYS = ("question", "query", "prompt", "request", "task", "text", "q", "instruction", "description")
 U_KEYS = ("url", "start_url", "starturl", "website", "site", "start", "page", "link", "saved_copy", "path", "base_url", "corpus", "urls")
-ID_KEYS = ("id", "query_id", "queryid", "qid", "question_id", "task_id")
+ID_KEYS = ("id", "query_id", "queryid", "qid", "question_id", "task_id", "find_id", "findid")
 
 def task_from_obj(o):
     low = {str(k).lower(): v for k, v in o.items()}
@@ -701,18 +722,26 @@ def load_raw(raw, tasks):
 
 def parse_input():
     argv = sys.argv[1:]
+    if len(argv) >= 2 and argv[0] in ("python", "python3") and argv[1].endswith("app.py"):
+        argv = argv[2:]
     q, tid, outdir, urls, raws, rest, index_mode = "", "", "", [], [], [], False
-    i, fv = 0, lambda: argv[i + 1] if i + 1 < len(argv) else ""
+    i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ("--question", "--query", "-q"): q = fv(); i += 2
-        elif a in ("--index",): index_mode = True; urls.append(fv()); i += 2
-        elif a in ("--url", "-u", "--start-url", "--start_url", "--corpus"): urls.append(fv()); i += 2
-        elif a in ("--id", "--query-id", "--query_id", "--qid"): tid = fv(); i += 2
-        elif a in ("--output", "--output-dir", "--output_dir", "-o"): outdir = fv(); i += 2
+        if "=" in a and a.startswith("--"):
+            a, fv = a.split("=", 1)
+            step = 1
+        else:
+            fv = argv[i + 1] if i + 1 < len(argv) else ""
+            step = 2
+        if a in ("--question", "--query", "-q", "--description", "--desc", "--prompt", "--task"): q = fv; i += step
+        elif a in ("--index",): index_mode = True; urls.append(fv); i += step
+        elif a in ("--url", "-u", "--start-url", "--start_url", "--corpus"): urls.append(fv); i += step
+        elif a in ("--id", "--query-id", "--query_id", "--qid", "--find-id", "--find_id", "--task-id", "--task_id"): tid = fv; i += step
+        elif a in ("--output", "--output-dir", "--output_dir", "-o"): outdir = fv; i += step
         elif a in ("--input", "--input-file", "--input_file", "--tasks", "-i", "--input-json", "--input_json"):
-            v = fv(); raws.append(read_text(v) if os.path.isfile(v) else v); i += 2
-        else: rest.append(a); i += 1
+            raws.append(read_text(fv) if os.path.isfile(fv) else fv); i += step
+        else: rest.append(argv[i]); i += 1
     tasks = []
     if q: tasks.append({"id": tid, "question": q, "urls": urls})
     for r in raws: load_raw(r, tasks)
@@ -732,6 +761,8 @@ def parse_input():
             if os.path.isdir(d):
                 for fn in sorted(os.listdir(d)):
                     if fn.endswith((".json", ".jsonl")): load_raw(read_text(os.path.join(d, fn)), tasks)
+    if not tasks and not index_mode and tid:
+        tasks.append({"id": tid, "question": "", "urls": urls})
     extra = urls + ([os.environ["URL"]] if os.environ.get("URL") else [])
     out = []
     for n, t in enumerate(tasks, 1):
@@ -739,13 +770,16 @@ def parse_input():
         qq = t["question"]
         us += [m.group().rstrip(".,;") for m in re.finditer(r"https?://[^\s\"'<>)\]]+", qq)]
         qc = norm_ws(re.sub(r"https?://[^\s\"'<>)\]]+", " ", qq)) or qq
-        out.append({"id": t["id"] or f"q{n}", "question": qc, "urls": list(dict.fromkeys(to_url(u) for u in us if u))})
+        out.append({"id": t["id"] or tid or f"q{n}", "question": qc, "urls": list(dict.fromkeys(to_url(u) for u in us if u))})
     return out, (outdir or os.environ.get("OUTPUT_DIR") or "/app/output"), index_mode
 
 def result_obj():
-    ans, src = STATE.get("answer", ""), STATE.get("source", "")
-    return {"answer": ans, "value": ans, "source_url": src, "source": src, "url": src,
-            "sources": STATE.get("sources", []), "citations": STATE.get("sources", []), "confidence": STATE.get("confidence", 0.0)}
+    ans = norm_ws(str(STATE.get("answer", "") or ""))
+    if not ans:
+        return {"answer": "", "source_urls": []}
+    src = str(STATE.get("source", "") or "").strip()
+    urls = [u for u in ([src] + list(STATE.get("sources", []))) if isinstance(u, str) and u.strip()]
+    return {"answer": ans, "source_urls": list(dict.fromkeys(urls))}
 
 def write_result(outdir, tid, obj):
     try:
@@ -779,11 +813,17 @@ def main():
     if not tasks: print(json.dumps(result_obj(), ensure_ascii=False), flush=True); return
     try: signal.signal(signal.SIGALRM, on_alarm); have_alarm = True
     except (ValueError, AttributeError): have_alarm = False
-    LLM = init_llm()
+    if any(t["question"] for t in tasks):
+        LLM = init_llm()
     for t in tasks:
         T0 = time.time()
         STATE.update(answer="", source="", sources=[], confidence=0.0, evidence="", question="")
         write_result(outdir, t["id"], result_obj())
+        if not t["question"]:
+            obj = result_obj()
+            write_result(outdir, t["id"], obj)
+            print(json.dumps(obj, ensure_ascii=False), flush=True)
+            continue
         try:
             if have_alarm: signal.setitimer(signal.ITIMER_REAL, max(1.0, DEADLINE - 3.0))
             log("question:", t["question"], "| urls:", t["urls"])
